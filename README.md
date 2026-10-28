@@ -1,121 +1,224 @@
-Turbofan RUL & Maintenance Agent
+# ✈️ Turbofan RUL Prediction & Autonomous Maintenance Agent
 
-Predicts the Remaining Useful Life (RUL) of turbofan engines from sensor history (NASA C-MAPSS FD001), flags engines that are close to failure, writes a grounded maintenance brief using retrieval-augmented generation, and drafts a spare-part order that a human must approve before anything is recorded.
+![Python](https://img.shields.io/badge/Python-3.10.11-blue?logo=python&logoColor=white)
+![scikit-learn](https://img.shields.io/badge/scikit--learn-Random_Forest-F7931E?logo=scikit-learn&logoColor=white)
+![PyTorch](https://img.shields.io/badge/PyTorch-LSTM_%2F_CNN-EE4C2C?logo=pytorch&logoColor=white)
+![LangGraph](https://img.shields.io/badge/LangGraph-Agent_Workflow-1C3C3C)
+![FastAPI](https://img.shields.io/badge/FastAPI-Backend-009688?logo=fastapi&logoColor=white)
+![Streamlit](https://img.shields.io/badge/Streamlit-Dashboard-FF4B4B?logo=streamlit&logoColor=white)
 
-The design rule: a regular ML model does the numerical prediction; the LLM is only used to write text, and only when a report is actually needed.
+An end-to-end predictive maintenance and agentic workflow system built on the **NASA C-MAPSS (FD001)** turbofan degradation dataset. This system forecasts engine **Remaining Useful Life (RUL)** from multi-sensor time-series telemetry, identifies imminent failures via calibrated uncertainty bounds, generates grounded engineering briefs using **Retrieval-Augmented Generation (RAG)**, and stages human-in-the-loop (HITL) spare-part procurement orders.
 
-Demo
+> **Core Architectural Philosophy:** Use classical ML for deterministic numerical forecasting, deterministic code for business thresholds, and LLMs strictly for grounded synthesis—invoked *only* when an anomaly demands human attention.
 
-TODO-FILL: add a link to the 2-minute demo video.
+---
 
-How it works
-sensor history
-      |
-      v
-RUL model (Random Forest) --> predicted RUL + ~80% range
-      |
-      v
-rule-based decision: critical? urgency? failure mode?
-      |                                  |
-   healthy                            critical
-      |                                  |
- "no action"             retrieve + rerank failure-mode text
-                                         |
-                      LLM writes a brief using only the observed
-                      sensor changes and the retrieved reference text
-                                         |
-                           draft a parts order (simulated)
-                                         |
-              human clicks Confirm --> order stored in SQLite
+## 🎥 System Demo
 
-The pipeline is a LangGraph graph (src/agent/graph.py). Healthy engines skip retrieval and the LLM call entirely.
+> 🚧 **TODO:** *[Insert 2-minute demo video link or embedded GIF here]*
 
-Results
+---
 
-All numbers use RUL capped at 125 cycles, which matches the training target.
+## 🏗️ System Architecture & Workflow
 
-Model comparison (engine-level 80/20 split: 80 training engines, 20 held-out validation engines):
+The pipeline is orchestrated as a conditional state graph using **LangGraph** (`src/agent/graph.py`). Healthy engines bypass the retrieval and LLM layers entirely, minimizing latency and token costs.
 
-Model	RMSE	MAE
-Random Forest (final model)	12.21	8.47
-LSTM (2 layers, 64 hidden)	12.63	8.77
-Temporal 1D-CNN	13.48	10.27
-First 1D-CNN (global average pooling)	20.22	15.55
+```text
+[ Multi-Sensor Telemetry History (30+ Cycles) ]
+                       │
+                       ▼
+       ┌───────────────────────────────┐
+       │   RUL Model (Random Forest)   │ ──► Outputs Point RUL + Empirical 80% Range
+       └───────────────┬───────────────┘
+                       │
+                       ▼
+       ┌───────────────────────────────┐
+       │   Rule-Based Decision Engine  │ ──► Evaluates Criticality, Urgency & Fault Mode
+       └───────┬───────────────┬───────┘
+               │               │
+      (Healthy)│               │(Critical: Lower Bound ≤ 20 Cycles)
+               ▼               ▼
+      [ "No Action" ]  ┌────────────────────────────────────────────┐
+        Fast Exit      │ 1. Retrieve & Rerank Failure-Mode Docs     │
+                       │    (FAISS + Local NVIDIA Nemotron Models)  │
+                       ├────────────────────────────────────────────┤
+                       │ 2. Grounded Maintenance Brief Generation   │
+                       │    (LLM restricted to observed sensor Δs)  │
+                       ├────────────────────────────────────────────┤
+                       │ 3. Stage Spare-Part Order Draft            │
+                       │    (Server-side staging, immutable by UI)  │
+                       └─────────────────────┬──────────────────────┘
+                                             │
+                                             ▼
+                              [ Human Engineer Clicks Confirm ]
+                                             │
+                                             ▼
+                              [ Order Committed to SQLite DB ]
 
-Official FD001 test set (100 engines, Random Forest pipeline):
 
-Target	RMSE	MAE	Mean bias
-Capped at 125	15.09	10.33	+3.90
-Uncapped	15.89	11.40	+2.83
+## 📊 Empirical Results & Model Evaluation
 
-The model overestimates remaining life on average, and mid-life predictions are the weakest (see Limitations).
+All evaluations use a capped RUL target (maximum 125 cycles) to focus the regression on the active degradation regime.
 
-Alert threshold analysis. The alert fires when the lower bound of the RUL range is at or below a threshold. Measured on validation engines, per cycle (cycle 30 onward), where "needs action" means true RUL <= 30:
+### 1. Architecture comparison (validation set)
 
-Threshold	Recall	Precision	False-alarm rate
-10	0.94	0.86	0.03
-20	0.98	0.72	0.08
-30	1.00	0.59	0.15
-40	1.00	0.49	0.22
-50	1.00	0.43	0.28
-60	1.00	0.39	0.34
-70	1.00	0.35	0.40
+Evaluated with an engine-level 80/20 split (80 training engines, 20 held-out validation engines) so that cycles of the same engine never appear in both sets.
 
-Current setting: 20.
+| Model architecture | Validation RMSE (cycles) | Validation MAE (cycles) | Notes |
+|---|---|---|---|
+| Random Forest (selected) | 12.21 | 8.47 | Engineered rolling and trend features |
+| LSTM (2 layers, 64 hidden) | 12.63 | 8.77 | Competitive; works on 30-cycle sequence windows |
+| Temporal 1D-CNN | 13.48 | 10.27 | Keeps the time dimension before the dense layers |
+| Baseline 1D-CNN (global average pooling) | 20.22 | 15.55 | Pooling collapsed the 30-cycle window |
 
-Key design decisions
-Engine-level validation split. Rows from one engine are near-copies of each other, so a random row split would leak information. Whole engines are held out instead.
-RUL capped at 125. Early in an engine's life the sensors carry little information about how much life remains, so the target is capped to focus the model on the degradation region.
-Random Forest over deep models. It had the best validation scores, and it is simpler. Features are computed per engine from past cycles only (rolling mean/std/min/max/range over 5-20 cycles, short and long trends, change from the engine's starting value).
-CNN experiment. The first CNN ended in global average pooling, which collapses the 30-cycle window to one number. Removing it, with everything else unchanged, cut RMSE from 20.22 to 13.48.
-Empirical prediction range. The range comes from real held-out errors (10th to 90th percentile), not from the spread across trees, because the trees agreed with each other even when they were wrong.
-Rules, not an LLM, for decisions. Thresholds and quantity limits have exact answers, so they are plain code (src/decisions/rules.py).
-Reference text checked against the data. The first version of the reference documents described some sensors moving the wrong way. Measuring the trends in the dataset exposed this, and the documents were corrected.
-The LLM only sees observed facts. The report prompt passes each sensor's measured change with its symbol, and instructs the model to say so when observed trends do not match the reference failure mode.
-Human-in-the-loop ordering. The graph only drafts an order. Drafts are stored server-side and confirmed by id, so the client cannot alter an order, and a draft can be confirmed only once.
-Limitations
-Mid-life predictions are the weakest. Scored at cycles 80-150 only, the validation RMSE is about 15.5 with an average bias of +4.0 cycles. The worst single misses were about +40 cycles (for example, predicting 114 cycles left for an engine with 72). Such engines can be classed as "no action needed".
-The prediction range is approximate. It targets about 80% coverage, is built from roughly 70 held-out predictions on 20 engines, and was calibrated on the same data it was checked on.
-Alert statistics are per cycle, and cycles of one engine are correlated. Real performance is likely somewhat lower than the table shows.
-Single fault mode, single operating condition. FD001 contains only high-pressure-compressor degradation. The failure-mode rule is a simple sensor-direction check and will also match some healthy engines; it only matters once an engine is flagged critical.
-Decision thresholds were chosen by judgment and a validation table, not a cost model. Part lead times are in days while RUL is in flight cycles, and the two cannot be compared without flight-rate data.
-Reports are LLM-written and should be reviewed by an engineer.
-Procurement is simulated. Part IDs, stock and suppliers are fictional, and orders are written to a local SQLite file. In production this would integrate with a real purchasing system.
-The API has no authentication, drafts are held in memory, and sensor values are not range-checked. It is a demo, not a production service.
-Model file / library versions. baseline_rf.pkl was saved under scikit-learn 1.9.1 but the pinned environment uses 1.7.2, which loads it with a version warning. Results in this README were produced in the pinned environment.
-Project structure
-src/
-  data/        loading, RUL labelling, feature engineering
-  models/      inference (predict_rul + calibrated range)
-  rag/         corpus/, ingest.py (build FAISS index), retriever.py
-  decisions/   rules.py (critical / urgency / failure mode)
-  agent/       graph.py (LangGraph), procurement.py (SQLite mock + approval)
-  reporting/   report_writer.py (LLM call)
-app/           api.py (FastAPI), schemas.py, ui.py (Streamlit)
-models/        trained model, feature list, error quantiles
-notebooks/     EDA, model experiments, tests of each stage
-Setup and run
+The Random Forest and LSTM differ by about 0.4 cycles on only 20 validation engines, so treat them as comparable. The Random Forest was kept because it scored best and is simpler.
 
-Developed on Windows with a single NVIDIA GPU. Python version: Python 3.10.11.
+### 2. Official NASA FD001 test-set performance
 
-bash
+Evaluated on all 100 official test engines using the production Random Forest pipeline:
+
+| Evaluation target | Test RMSE | Test MAE | Mean bias |
+|---|---|---|---|
+| Capped RUL (max 125 cycles) | 15.09 | 10.33 | +3.90 |
+| Uncapped true RUL | 15.89 | 11.40 | +2.83 |
+
+A positive mean bias means the model overestimates remaining life on average, most noticeably in mid-life (see Limitations).
+
+### 3. Alert threshold calibration
+
+An alert fires when the lower bound of the RUL range is at or below the threshold. Evaluated per cycle (from cycle 30 onward) on the validation engines, where "action required" means true RUL <= 30:
+
+| Threshold (cycles) | Recall | Precision | False-alarm rate | Comment |
+|---|---|---|---|---|
+| 10 | 0.94 | 0.86 | 0.03 | Fewest false alarms, misses about 6% |
+| **20 (active setting)** | 0.98 | 0.72 | 0.08 | Chosen: 98% recall with moderate false alarms |
+| 30 | 1.00 | 0.59 | 0.15 | No missed cycles, more false alarms |
+| 40 | 1.00 | 0.49 | 0.22 | High false-alarm rate |
+| 50 | 1.00 | 0.43 | 0.28 | High false-alarm rate |
+| 60 | 1.00 | 0.39 | 0.34 | High false-alarm rate |
+| 70 | 1.00 | 0.35 | 0.40 | High false-alarm rate |
+
+## 🧠 Key Engineering Decisions
+
+- **Engine-level validation split.** Consecutive cycles from one engine are highly correlated, so a random row split would leak information. Whole engines are held out instead.
+- **Capped RUL target (125 cycles).** Early in an engine's life the sensors carry little information about remaining life. Capping the target keeps the model focused on the degradation region.
+- **Engineered features matched or beat the deep models.** Strictly causal, per-engine features (rolling mean, std, min, max and range over 5-20 cycles, short and long trends, and change from the engine's starting values) gave a Random Forest that scored at least as well as the LSTM and 1D-CNN while staying easy to inspect.
+- **Removing global average pooling from the CNN.** The first 1D-CNN averaged the whole 30-cycle window into one summary. Keeping the time dimension before the dense layers, with everything else unchanged, reduced validation RMSE by 33% (from 20.22 to 13.48).
+- **Empirical prediction range instead of tree variance.** Tree spread measures how much the trees agree, not how wrong they are, and they often agree on a wrong answer. The range is built from held-out errors (10th to 90th percentile).
+- **Deterministic rules for decisions.** Thresholds, urgency levels and order quantities have exact answers, so they are plain Python rules (`src/decisions/rules.py`), not LLM output.
+- **Reference documents checked against the data.** Early drafts of the reference documents described some sensors moving in the wrong direction. Measuring the trends in the dataset exposed this, and the documents were corrected and the index rebuilt.
+- **Fact-grounded report prompt.** The prompt passes the measured sensor changes together with each sensor's symbol, and tells the LLM to say so when the observed trends do not match the retrieved reference text.
+- **Human-approved procurement.** The agent only drafts orders. Drafts are stored on the server and confirmed by id, so a client cannot alter an order, and each draft can be confirmed only once.
+
+## ⚠️ Limitations & Production Readiness
+
+This repository is a prototype. The current limits:
+
+- **Mid-life predictions are the weakest.** Scored only at cycles 80-150, validation RMSE rises to about 15.5 with a +4.0 cycle bias. The worst single miss was predicting 114 cycles remaining when the true value was 72. Engines in early degradation can go unflagged.
+- **The prediction range is approximate.** The ~80% range comes from about 70 held-out predictions on 20 validation engines and was checked on the same data. A separate calibration set (for example, conformal prediction with a three-way split) is needed for real coverage guarantees.
+- **Alert statistics are per cycle.** Cycles of one engine are correlated, so real performance is likely lower than the table suggests.
+- **Single fault mode and operating condition.** FD001 simulates only high-pressure compressor (HPC) degradation at one operating condition. FD003 and FD004 add a second fault mode, and FD002 and FD004 add multiple operating conditions, so supporting them would need a larger failure-mode rule set.
+- **Cycles versus calendar days.** RUL is in flight cycles while supplier lead times are in days. Comparing them needs an aircraft utilisation rate (cycles per day) and a cost model for choosing thresholds.
+- **Prototype security.** Order drafts are held in server memory, confirmed orders go to a local SQLite file, and the API has no authentication or physical range checks on sensor values.
+- **Library version.** `baseline_rf.pkl` was saved under scikit-learn 1.9.1, but the pinned environment uses 1.7.2, which loads it with a version warning. All reported metrics were produced in the pinned 1.7.2 environment.
+- **Reports are LLM-written** and should be reviewed by an engineer. Procurement is simulated: part IDs, stock and suppliers are fictional.
+
+## 📂 Project Structure
+
+```text
+├── data/
+│   └── raw/                  # Place NASA C-MAPSS FD001 txt files here
+├── models/                   # Random Forest, feature list and error quantiles
+├── notebooks/                # EDA, LSTM/CNN experiments, stage-by-stage tests
+├── src/
+│   ├── data/                 # Data loading, RUL labelling, causal features
+│   ├── models/               # Inference (predict_rul + calibrated range)
+│   ├── rag/                  # Reference corpus, ingest.py (FAISS), retriever
+│   ├── decisions/            # Rules: criticality, urgency, failure mode
+│   ├── agent/                # LangGraph workflow, SQLite procurement + approval
+│   └── reporting/            # LLM maintenance-brief generator
+└── app/
+    ├── api.py                # FastAPI backend
+    ├── schemas.py            # Pydantic request/response models
+    └── ui.py                 # Streamlit dashboard
+```
+
+## 🚀 Getting Started
+
+### Prerequisites
+
+- OS: developed and tested on Windows with a single NVIDIA GPU
+- Python: 3.10.11
+- An NVIDIA API key (for the hosted Nemotron LLM)
+
+### 1. Installation and data
+
+```bash
+git clone https://github.com/kaizer404/Turbofan-rul-maintenance-agent.git
+cd Turbofan-rul-maintenance-agent
 pip install -r requirements.txt
-Download NASA C-MAPSS from the NASA Prognostics Center of Excellence data repository and place train_FD001.txt, test_FD001.txt and RUL_FD001.txt in data/raw/.
-Copy .env.example to .env and set NVIDIA_API_KEY.
-Build the retrieval index: python src/rag/ingest.py (the first run downloads two ~1B-parameter models from Hugging Face).
-Start the API: python -m uvicorn app.api:app
-In a second terminal, start the page: python -m streamlit run app/ui.py
+```
 
-API endpoints: GET /health, POST /predict, POST /orders/confirm, GET /orders. A prediction needs at least 30 cycles of history and all 24 raw channels (3 settings + 21 sensors) per cycle; bad input returns HTTP 422.
+Download the NASA C-MAPSS dataset from the NASA Prognostics Center of Excellence data repository and place these files in `data/raw/`:
 
-Tech stack
+- `train_FD001.txt`
+- `test_FD001.txt`
+- `RUL_FD001.txt`
 
-Python, pandas, scikit-learn, PyTorch (LSTM/CNN experiments), LangGraph, sentence-transformers + FAISS (retrieval), NVIDIA Nemotron embedding and reranking models (run locally), a Nemotron LLM through NVIDIA's hosted OpenAI-compatible API (report writing), FastAPI, Streamlit, SQLite.
+### 2. Environment configuration
 
-Data
+Copy the example environment file, then open `.env` and set your key:
 
-NASA C-MAPSS turbofan degradation simulation (Saxena et al., 2008). Not included in this repository.
+```bash
+cp .env.example .env
+# edit .env:  NVIDIA_API_KEY=your_key_here
+```
 
-Author
+### 3. Build the retrieval index
 
-Kaizer (GitHub: kaizer404)
+The first run downloads two roughly 1B-parameter NVIDIA Nemotron embedding and reranking models from Hugging Face.
+
+```bash
+python src/rag/ingest.py
+```
+
+### 4. Launch the application
+
+Terminal 1, the API:
+
+```bash
+python -m uvicorn app.api:app
+```
+
+Terminal 2, the dashboard:
+
+```bash
+python -m streamlit run app/ui.py
+```
+
+## 🔌 API Reference
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/health` | Service health check |
+| POST | `/predict` | RUL prediction, decision rules, and the retrieval + report workflow |
+| POST | `/orders/confirm` | Confirms a server-side order draft by id and stores it in SQLite |
+| GET | `/orders` | Lists confirmed orders |
+
+`POST /predict` needs at least 30 cycles of history, with all 24 raw channels (3 operating settings and 21 sensors) per cycle. Invalid input returns HTTP 422.
+
+## 🛠️ Tech Stack
+
+- **Machine learning and data:** Python, pandas, scikit-learn (Random Forest), PyTorch (LSTM and 1D-CNN experiments)
+- **Agent workflow and retrieval:** LangGraph, FAISS, sentence-transformers, locally run NVIDIA Nemotron embedding and reranking models, a Nemotron LLM through NVIDIA's hosted OpenAI-compatible API
+- **Backend and frontend:** FastAPI, Pydantic, Streamlit, SQLite
+
+## 📚 Citation & Acknowledgments
+
+Dataset provided by the NASA Prognostics Center of Excellence:
+
+A. Saxena, K. Goebel, D. Simon, and N. Eklund, "Damage Propagation Modeling for Aircraft Engine Run-to-Failure Simulation," in Proceedings of the 1st International Conference on Prognostics and Health Management (PHM08), Denver, CO, Oct 2008.
+
+## 👤 Author
+
+Kaizer ([@kaizer404](https://github.com/kaizer404))

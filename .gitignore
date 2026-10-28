@@ -1,0 +1,9 @@
+.env
+gpu-env/
+mech/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+data/raw/
+db/*.sqlite
+src/rag/vectorstore/

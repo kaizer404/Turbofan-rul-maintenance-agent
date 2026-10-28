@@ -1,4 +1,4 @@
-# ✈️ Turbofan RUL Prediction & Autonomous Maintenance Agent
+# ✈️ Turbofan RUL Prediction & Maintenance Agent
 
 ![Python](https://img.shields.io/badge/Python-3.10.11-blue?logo=python&logoColor=white)
 ![scikit-learn](https://img.shields.io/badge/scikit--learn-Random_Forest-F7931E?logo=scikit-learn&logoColor=white)
@@ -7,21 +7,21 @@
 ![FastAPI](https://img.shields.io/badge/FastAPI-Backend-009688?logo=fastapi&logoColor=white)
 ![Streamlit](https://img.shields.io/badge/Streamlit-Dashboard-FF4B4B?logo=streamlit&logoColor=white)
 
-An end-to-end predictive maintenance and agentic workflow system built on the **NASA C-MAPSS (FD001)** turbofan degradation dataset. This system forecasts engine **Remaining Useful Life (RUL)** from multi-sensor time-series telemetry, identifies imminent failures via calibrated uncertainty bounds, generates grounded engineering briefs using **Retrieval-Augmented Generation (RAG)**, and stages human-in-the-loop (HITL) spare-part procurement orders.
+An end-to-end predictive maintenance and agentic workflow system built on the **NASA C-MAPSS (FD001)** turbofan degradation dataset. The system forecasts engine **Remaining Useful Life (RUL)** from multi-sensor time-series telemetry, flags imminent failures using empirical uncertainty bounds, generates grounded engineering briefs using **Retrieval-Augmented Generation (RAG)**, and stages human-in-the-loop (HITL) spare-part orders.
 
-> **Core Architectural Philosophy:** Use classical ML for deterministic numerical forecasting, deterministic code for business thresholds, and LLMs strictly for grounded synthesis—invoked *only* when an anomaly demands human attention.
+> **Core design principle:** use classical ML for numerical forecasting, plain code for business thresholds, and an LLM only for grounded text synthesis, and only when an engine needs attention.
 
 ---
 
 ## 🎥 System Demo
 
-> 🚧 **TODO:** *[Insert 2-minute demo video link or embedded GIF here]*
+> 🚧 **TODO:** *[Insert 2-minute demo video link or screenshot here]*
 
 ---
 
 ## 🏗️ System Architecture & Workflow
 
-The pipeline is orchestrated as a conditional state graph using **LangGraph** (`src/agent/graph.py`). Healthy engines bypass the retrieval and LLM layers entirely, minimizing latency and token costs.
+The pipeline is a conditional state graph built with **LangGraph** (`src/agent/graph.py`). Healthy engines skip the retrieval and LLM steps entirely, which saves latency and cost.
 
 ```text
 [ Multi-Sensor Telemetry History (30+ Cycles) ]
@@ -46,7 +46,8 @@ The pipeline is orchestrated as a conditional state graph using **LangGraph** (`
                        │    (LLM restricted to observed sensor Δs)  │
                        ├────────────────────────────────────────────┤
                        │ 3. Stage Spare-Part Order Draft            │
-                       │    (Server-side staging, immutable by UI)  │
+                       │    (Server-side staging, not editable by   │
+                       │     the client)                            │
                        └─────────────────────┬──────────────────────┘
                                              │
                                              ▼
@@ -54,7 +55,9 @@ The pipeline is orchestrated as a conditional state graph using **LangGraph** (`
                                              │
                                              ▼
                               [ Order Committed to SQLite DB ]
+```
 
+---
 
 ## 📊 Empirical Results & Model Evaluation
 
@@ -98,6 +101,8 @@ An alert fires when the lower bound of the RUL range is at or below the threshol
 | 60 | 1.00 | 0.39 | 0.34 | High false-alarm rate |
 | 70 | 1.00 | 0.35 | 0.40 | High false-alarm rate |
 
+---
+
 ## 🧠 Key Engineering Decisions
 
 - **Engine-level validation split.** Consecutive cycles from one engine are highly correlated, so a random row split would leak information. Whole engines are held out instead.
@@ -109,6 +114,8 @@ An alert fires when the lower bound of the RUL range is at or below the threshol
 - **Reference documents checked against the data.** Early drafts of the reference documents described some sensors moving in the wrong direction. Measuring the trends in the dataset exposed this, and the documents were corrected and the index rebuilt.
 - **Fact-grounded report prompt.** The prompt passes the measured sensor changes together with each sensor's symbol, and tells the LLM to say so when the observed trends do not match the retrieved reference text.
 - **Human-approved procurement.** The agent only drafts orders. Drafts are stored on the server and confirmed by id, so a client cannot alter an order, and each draft can be confirmed only once.
+
+---
 
 ## ⚠️ Limitations & Production Readiness
 
@@ -122,6 +129,8 @@ This repository is a prototype. The current limits:
 - **Prototype security.** Order drafts are held in server memory, confirmed orders go to a local SQLite file, and the API has no authentication or physical range checks on sensor values.
 - **Library version.** `baseline_rf.pkl` was saved under scikit-learn 1.9.1, but the pinned environment uses 1.7.2, which loads it with a version warning. All reported metrics were produced in the pinned 1.7.2 environment.
 - **Reports are LLM-written** and should be reviewed by an engineer. Procurement is simulated: part IDs, stock and suppliers are fictional.
+
+---
 
 ## 📂 Project Structure
 
@@ -142,6 +151,8 @@ This repository is a prototype. The current limits:
     ├── schemas.py            # Pydantic request/response models
     └── ui.py                 # Streamlit dashboard
 ```
+
+---
 
 ## 🚀 Getting Started
 
@@ -196,6 +207,8 @@ Terminal 2, the dashboard:
 python -m streamlit run app/ui.py
 ```
 
+---
+
 ## 🔌 API Reference
 
 | Method | Endpoint | Description |
@@ -207,17 +220,23 @@ python -m streamlit run app/ui.py
 
 `POST /predict` needs at least 30 cycles of history, with all 24 raw channels (3 operating settings and 21 sensors) per cycle. Invalid input returns HTTP 422.
 
+---
+
 ## 🛠️ Tech Stack
 
 - **Machine learning and data:** Python, pandas, scikit-learn (Random Forest), PyTorch (LSTM and 1D-CNN experiments)
 - **Agent workflow and retrieval:** LangGraph, FAISS, sentence-transformers, locally run NVIDIA Nemotron embedding and reranking models, a Nemotron LLM through NVIDIA's hosted OpenAI-compatible API
 - **Backend and frontend:** FastAPI, Pydantic, Streamlit, SQLite
 
+---
+
 ## 📚 Citation & Acknowledgments
 
 Dataset provided by the NASA Prognostics Center of Excellence:
 
 A. Saxena, K. Goebel, D. Simon, and N. Eklund, "Damage Propagation Modeling for Aircraft Engine Run-to-Failure Simulation," in Proceedings of the 1st International Conference on Prognostics and Health Management (PHM08), Denver, CO, Oct 2008.
+
+---
 
 ## 👤 Author
 

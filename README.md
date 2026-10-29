@@ -101,6 +101,31 @@ An alert fires when the lower bound of the RUL range is at or below the threshol
 | 60 | 1.00 | 0.39 | 0.34 | High false-alarm rate |
 | 70 | 1.00 | 0.35 | 0.40 | High false-alarm rate |
 
+### 4. Test-set alert check (per engine)
+
+On the 100 official test engines (each cut at one point in its life), 25 had
+true RUL <= 30 and needed action. At threshold 20 the alert caught all 25 with
+4 false alarms (precision about 0.86). Threshold 10 caught 23 (2 missed,
+3 false alarms); threshold 30 caught 25 with 7 false alarms. The ~80% range
+contained the true (capped) RUL for 89% of test engines. With only 25 positive
+cases, zero misses is consistent with a true miss rate of up to roughly 12%.
+How far in advance the alert fires is not measured.
+
+### 5. Retrieval evaluation
+
+13 hand-written questions, each with a known chunk in the reference corpus
+(about 40 chunks). The right chunk appeared in the returned results:
+
+| Mode | Hit rate |
+|---|---|
+| Embedding search, top 1 | 6/13 |
+| Embedding search, top 2 | 8/13 |
+| Embedding + reranker, top 1 | 10/13 |
+| Embedding + reranker, top 2 (used by the pipeline) | 12/13 |
+
+The questions were written after reading the documents, the corpus is small,
+and "hit" only checks that the right text was retrieved, not that the report
+uses it well.
 ---
 
 ## 🧠 Key Engineering Decisions
@@ -122,7 +147,10 @@ An alert fires when the lower bound of the RUL range is at or below the threshol
 This repository is a prototype. The current limits:
 
 - **Mid-life predictions are the weakest.** Scored only at cycles 80-150, validation RMSE rises to about 15.5 with a +4.0 cycle bias. The worst single miss was predicting 114 cycles remaining when the true value was 72. Engines in early degradation can go unflagged.
-- **The prediction range is approximate.** The ~80% range comes from about 70 held-out predictions on 20 validation engines and was checked on the same data. A separate calibration set (for example, conformal prediction with a three-way split) is needed for real coverage guarantees.
+- **The prediction range is approximate.** It was built from about 70
+  held-out validation predictions on 20 engines. On the 100 official test
+  engines it contained the true RUL 89% of the time, though both the range and
+  the target are capped at 125, which flatters coverage for healthy engines.
 - **Alert statistics are per cycle.** Cycles of one engine are correlated, so real performance is likely lower than the table suggests.
 - **Single fault mode and operating condition.** FD001 simulates only high-pressure compressor (HPC) degradation at one operating condition. FD003 and FD004 add a second fault mode, and FD002 and FD004 add multiple operating conditions, so supporting them would need a larger failure-mode rule set.
 - **Cycles versus calendar days.** RUL is in flight cycles while supplier lead times are in days. Comparing them needs an aircraft utilisation rate (cycles per day) and a cost model for choosing thresholds.

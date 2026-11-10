@@ -44,6 +44,7 @@ As HPC efficiency declines:
 - **Core spool speed increases** as the engine control system
   compensates to maintain commanded thrust despite reduced compressor
   effectiveness (rising Nc)
+- **In the FD001 data, phi (fuel flow / Ps30) declines** over an engine's life, so a falling phi is consistent with HPC degradation here and is not an anomaly
 - **Specific fuel consumption increases** — more fuel is needed to
   produce the same thrust, since the compression stage is less
   efficient

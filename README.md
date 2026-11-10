@@ -126,6 +126,29 @@ How far in advance the alert fires is not measured.
 The questions were written after reading the documents, the corpus is small,
 and "hit" only checks that the right text was retrieved, not that the report
 uses it well.
+
+### 6. Report faithfulness evaluation
+
+The pipeline was run on 15 critical test engines and each generated brief was
+checked automatically: length (<= 180 words), mentions of sensors the model was
+never given, quoted numbers against the measured changes, and whether the brief
+admits it when the data contradicts the reference failure signature. Mentions
+of causes outside the reference corpus (for example "control logic" or
+"calibration") were counted with a small keyword list.
+
+| | Run 1 | Run 2 (after correcting a reference document) |
+|---|---|---|
+| Passed all automatic checks | 12/15 | 15/15 |
+| Mentioned causes outside the corpus | 13/15 | 7/15 |
+| Admitted a data/reference mismatch when needed | 15/15 | 15/15 |
+
+Run 1 flagged three reports (one cited an ungiven sensor, two quoted the wrong
+sign for Ps30). Reading the reports also showed a repeated error: the model
+called a falling phi "unexpected", because the reference document did not state
+that phi normally falls in FD001. The document was corrected and the index
+rebuilt before run 2. Limits: 15 reports, LLM output varies between runs, the
+checks are simple text matching, and they measure faithfulness to the inputs,
+not the quality of the advice.
 ---
 
 ## 🧠 Key Engineering Decisions
@@ -156,8 +179,9 @@ This repository is a prototype. The current limits:
 - **Cycles versus calendar days.** RUL is in flight cycles while supplier lead times are in days. Comparing them needs an aircraft utilisation rate (cycles per day) and a cost model for choosing thresholds.
 - **Prototype security.** Order drafts are held in server memory, confirmed orders go to a local SQLite file, and the API has no authentication or physical range checks on sensor values.
 - **Library version.** `baseline_rf.pkl` was saved under scikit-learn 1.9.1, but the pinned environment uses 1.7.2, which loads it with a version warning. All reported metrics were produced in the pinned 1.7.2 environment.
-- **Reports are LLM-written** and should be reviewed by an engineer. Procurement is simulated: part IDs, stock and suppliers are fictional.
-
+- **Reports are LLM-written** and should be reviewed by an engineer. In a
+  15-report check, all admitted data/reference mismatches, but about half still
+  mentioned causes that are not in the reference corpus.
 ---
 
 ## 📂 Project Structure
